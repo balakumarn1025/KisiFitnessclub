@@ -15,7 +15,7 @@ export default function Trainers() {
       />
 
       <Section>
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mx-auto grid max-w-5xl gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {trainers.map((trainer, i) => (
             <ScrollReveal key={trainer.id} delay={i * 0.06}>
               <TrainerCard trainer={trainer} />

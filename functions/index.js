@@ -1,117 +1,156 @@
-const {createHash} = require("node:crypto");
-const {initializeApp} = require("firebase-admin/app");
-const {getFirestore, Timestamp} = require("firebase-admin/firestore");
-const {setGlobalOptions} = require("firebase-functions");
-const {onRequest} = require("firebase-functions/v2/https");
-const {defineSecret} = require("firebase-functions/params");
-const logger = require("firebase-functions/logger");
+const { onRequest } = require("firebase-functions/v2/https");
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { initializeApp } = require("firebase-admin/app");
+const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const twilio = require("twilio");
 
 initializeApp();
 const db = getFirestore();
 
-setGlobalOptions({maxInstances: 3});
+function formatOwnerMessage(data) {
+  return [
+    "New KISIFIT Customer Enquiry",
+    "",
+    "Customer: " + (data.name || "Unknown"),
+    "Phone: " + (data.phone || "-"),
+    "Email: " + (data.email || "-"),
+    "Interested Plan: " + (data.plan || "General Enquiry"),
+    "Message: " + (data.message || ""),
+    "",
+    "Please contact this customer.",
+  ].join("\n");
+}
 
-const accountSid = defineSecret("TWILIO_ACCOUNT_SID");
-const authToken = defineSecret("TWILIO_AUTH_TOKEN");
-const fromNumber = defineSecret("TWILIO_FROM_NUMBER");
-const toNumber = defineSecret("TWILIO_TO_NUMBER");
+async function sendWhatsApp(to, body) {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const templateName = process.env.WHATSAPP_TEMPLATE_NAME || "";
+  if (!token || !phoneId) throw new Error("WhatsApp env not configured");
 
-const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
-const MAX_SMS_PER_IP = 4;
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const url = "https://graph.facebook.com/v19.0/" + phoneId + "/messages";
+  const payload = templateName
+    ? {
+        messaging_product: "whatsapp",
+        to,
+        type: "template",
+        template: {
+          name: templateName,
+          language: { code: "en_US" },
+          components: [{ type: "body", parameters: [{ type: "text", text: body }] }],
+        },
+      }
+    : {
+        messaging_product: "whatsapp",
+        to,
+        type: "text",
+        text: { body },
+      };
 
-async function reserveSmsSlot(ipAddress) {
-  const ipHash = createHash("sha256").update(ipAddress).digest("hex");
-  const limitRef = db.collection("twilioSmsLimits").doc(ipHash);
-  const now = Timestamp.now();
-
-  return db.runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(limitRef);
-    const windowStart = snapshot.get("windowStart");
-    const currentCount = snapshot.get("count") || 0;
-    const inWindow = windowStart &&
-      now.toMillis() - windowStart.toMillis() < RATE_LIMIT_WINDOW_MS;
-
-    if (inWindow && currentCount >= MAX_SMS_PER_IP) {
-      return false;
-    }
-
-    transaction.set(limitRef, {
-      count: inWindow ? currentCount + 1 : 1,
-      windowStart: inWindow ? windowStart : now,
-      expiresAt: Timestamp.fromMillis(
-          now.toMillis() + RATE_LIMIT_WINDOW_MS * 2,
-      ),
-    });
-    return true;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
   });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error?.message || "WhatsApp error");
+  return json.messages?.[0]?.id || "ok";
 }
 
-function normalizedField(value) {
-  return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+async function sendSms(to, body) {
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  const from = process.env.TWILIO_FROM_NUMBER;
+  if (!sid || !token || !from) throw new Error("Twilio env not configured");
+  const client = twilio(sid, token);
+  const msg = await client.messages.create({ to, from, body });
+  return msg.sid;
 }
 
-exports.sendEnquirySms = onRequest({
-  cors: true,
-  timeoutSeconds: 30,
-  secrets: [accountSid, authToken, fromNumber, toNumber],
-}, async (req, res) => {
+exports.sendEnquirySms = onRequest(async (req, res) => {
+  res.set("Access-Control-Allow-Origin", "*");
+  res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.set("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method === "OPTIONS") {
+    res.status(204).send("");
+    return;
+  }
   if (req.method !== "POST") {
-    res.status(405).json({success: false, error: "Method not allowed."});
+    res.status(405).json({ success: false, error: "Method not allowed" });
     return;
   }
 
-  const payload = req.body && typeof req.body === "object" ? req.body : {};
-  const customerName = normalizedField(payload.name);
-  const email = normalizedField(payload.email);
-  const phone = normalizedField(payload.phone);
-  const plan = normalizedField(payload.plan) || "General Enquiry";
-  const message = normalizedField(payload.message);
-
-  if (
-    !customerName || customerName.length > 100 ||
-    !emailPattern.test(email) || email.length > 254 ||
-    phone.replace(/\D/g, "").length < 10 || phone.length > 30 ||
-    plan.length > 100 || !message || message.length > 500
-  ) {
-    res.status(400).json({success: false, error: "Invalid enquiry details."});
+  const body = req.body || {};
+  if (!body.name || !body.message) {
+    res.status(400).json({ success: false, error: "Name and message required" });
     return;
+  }
+
+  const text = formatOwnerMessage(body);
+  const ownerPhone = process.env.OWNER_PHONE;
+  const ownerWhatsApp = process.env.OWNER_WHATSAPP || "919962444002";
+  const results = {};
+  let anySuccess = false;
+
+  try {
+    if (ownerWhatsApp) {
+      results.whatsapp = { success: true, id: await sendWhatsApp(ownerWhatsApp, text) };
+      anySuccess = true;
+    }
+  } catch (err) {
+    results.whatsapp = { success: false, error: err.message };
   }
 
   try {
-    const ipAddress = req.ip || "unknown";
-    if (!await reserveSmsSlot(ipAddress)) {
-      res.status(429).json({
-        success: false,
-        error: "Too many enquiries. Please try again later.",
-      });
-      return;
+    if (ownerPhone) {
+      results.sms = { success: true, id: await sendSms(ownerPhone, text) };
+      anySuccess = true;
     }
-
-    const client = twilio(accountSid.value(), authToken.value());
-    const sms = [
-      "New KISIFIT enquiry",
-      `Name: ${customerName}`,
-      `Phone: ${phone}`,
-      `Email: ${email}`,
-      `Plan: ${plan}`,
-      `Message: ${message}`,
-    ].join("\n");
-
-    const result = await client.messages.create({
-      body: sms,
-      from: fromNumber.value(),
-      to: toNumber.value(),
-    });
-
-    logger.info("Enquiry SMS sent", {messageSid: result.sid});
-    res.status(200).json({success: true});
-  } catch (error) {
-    logger.error("Could not send enquiry SMS", {code: error.code});
-    res.status(502).json({
-      success: false,
-      error: "SMS notification could not be sent.",
-    });
+  } catch (err) {
+    results.sms = { success: false, error: err.message };
   }
+
+  res.status(anySuccess ? 200 : 502).json({
+    success: anySuccess,
+    results,
+    error: anySuccess ? undefined : "Failed to send WhatsApp/SMS",
+  });
+});
+
+exports.onEnquiryCreated = onDocumentCreated("enquiries/{id}", async (event) => {
+  const snap = event.data;
+  if (!snap) return;
+  const data = snap.data() || {};
+  if (data.notificationsProcessed === true) return;
+
+  const text = formatOwnerMessage(data);
+  const ownerPhone = process.env.OWNER_PHONE;
+  const ownerWhatsApp = process.env.OWNER_WHATSAPP || "919962444002";
+  const status = {};
+
+  try {
+    if (ownerWhatsApp) {
+      await sendWhatsApp(ownerWhatsApp, text);
+      status.whatsapp = { status: "sent", at: new Date().toISOString() };
+    }
+  } catch (err) {
+    status.whatsapp = { status: "failed", error: err.message };
+  }
+
+  try {
+    if (ownerPhone) {
+      await sendSms(ownerPhone, text);
+      status.sms = { status: "sent", at: new Date().toISOString() };
+    }
+  } catch (err) {
+    status.sms = { status: "failed", error: err.message };
+  }
+
+  await snap.ref.update({
+    notificationStatus: status,
+    notificationsProcessed: true,
+    lastNotificationAttemptAt: FieldValue.serverTimestamp(),
+  });
 });

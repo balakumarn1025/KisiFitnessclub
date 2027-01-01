@@ -11,7 +11,7 @@
       "source": "firebase/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/firebase-ai-logic-basics/SKILL.md",
-      "computedHash": "528c59d20e74aba4eed205ec9eab7b6a564070e9dae1c9a98e29081d04752caa"
+      "computedHash": "b695066e8d55a9285443a84fbaad5876f58dd4da2877377c9cba18aed24a7ae9"
     },
     "firebase-analytics": {
       "source": "firebase/agent-skills",
@@ -41,7 +41,7 @@
       "source": "firebase/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/firebase-crashlytics/SKILL.md",
-      "computedHash": "ea42795a16f40c6c1589e78260461d34fdb67fd5c4e5a7668bad562d3f6008c0"
+      "computedHash": "5dcb10824163391f7c5e6836a24a5864ba1422c0f8d5fe2afb786e9b39d483fc"
     },
     "firebase-data-connect": {
       "source": "firebase/agent-skills",

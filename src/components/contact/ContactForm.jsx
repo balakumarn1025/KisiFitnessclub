@@ -1,3 +1,4 @@
+
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -87,7 +88,7 @@ export function ContactForm() {
     try {
       const response = await fetch(SMS_FUNCTION_URL, {
         method: "POST",
-        headers: {"Content-Type": "application/json"},
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: form.name,
           email: form.email,
@@ -145,7 +146,7 @@ export function ContactForm() {
       setServerError(
         stored
           ? `Your enquiry was saved, but the owner could not be notified. Please try WhatsApp or call ${siteConfig.contact.phone}.`
-          : `Could not send your enquiry. Please try WhatsApp or call ${siteConfig.contact.phone}.`,
+          : `Could not send your enquiry. Please try WhatsApp or call ${siteConfig.contact.phone}.`
       );
     }
   };

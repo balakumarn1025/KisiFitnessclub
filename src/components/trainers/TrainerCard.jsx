@@ -1,4 +1,3 @@
-import { Mail, Phone } from "lucide-react";
 import { Badge } from "@/components/shared/Badge";
 
 export function TrainerCard({ trainer }) {
@@ -29,34 +28,6 @@ export function TrainerCard({ trainer }) {
         <p className="line-clamp-3 text-sm leading-relaxed text-muted">
           {trainer.bio}
         </p>
-
-        <div className="mt-4 flex flex-wrap gap-1.5">
-          {trainer.specializations.map((spec) => (
-            <span
-              key={spec}
-              className="rounded-full border border-border bg-background px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-muted"
-            >
-              {spec}
-            </span>
-          ))}
-        </div>
-
-        <div className="mt-auto flex items-center gap-3 border-t border-border pt-4">
-          <a
-            href={`mailto:${trainer.email}`}
-            className="grid size-8 place-items-center rounded-md border border-border text-muted transition-colors hover:border-brand hover:text-brand"
-            aria-label={`Email ${trainer.name}`}
-          >
-            <Mail className="size-3.5" />
-          </a>
-          <a
-            href={`tel:${trainer.phone}`}
-            className="grid size-8 place-items-center rounded-md border border-border text-muted transition-colors hover:border-brand hover:text-brand"
-            aria-label={`Call ${trainer.name}`}
-          >
-            <Phone className="size-3.5" />
-          </a>
-        </div>
       </div>
     </div>
   );
